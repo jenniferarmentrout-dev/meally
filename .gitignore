@@ -1,0 +1,77 @@
+# ────────────────────────────────────────────────────────────────────────────
+# OS / editor
+# ────────────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+
+# ────────────────────────────────────────────────────────────────────────────
+# meally-app (React Native / Expo)
+# ────────────────────────────────────────────────────────────────────────────
+meally-app/node_modules/
+meally-app/.expo/
+meally-app/dist/
+meally-app/web-build/
+meally-app/expo-env.d.ts
+meally-app/.metro-health-check*
+
+# Generated native folders
+meally-app/ios/
+meally-app/android/
+
+# Native build artifacts
+meally-app/.kotlin/
+meally-app/*.orig.*
+meally-app/*.jks
+meally-app/*.p8
+meally-app/*.p12
+meally-app/*.key
+meally-app/*.mobileprovision
+meally-app/*.pem
+
+# Expo / EAS local secrets
+meally-app/.env*.local
+meally-app/credentials.json
+
+# TypeScript
+meally-app/*.tsbuildinfo
+
+# Sample / scratch
+meally-app/app-example/
+
+# ────────────────────────────────────────────────────────────────────────────
+# meally-api (Python / AWS SAM)
+# ────────────────────────────────────────────────────────────────────────────
+# SAM build output — large, regenerated on every `sam build`
+meally-api/.aws-sam/
+
+# Python
+meally-api/__pycache__/
+meally-api/**/__pycache__/
+meally-api/*.pyc
+meally-api/*.pyo
+meally-api/*.pyd
+meally-api/.Python
+meally-api/*.egg-info/
+meally-api/.pytest_cache/
+meally-api/.mypy_cache/
+
+# Virtual environments
+meally-api/venv/
+meally-api/.venv/
+meally-api/env/
+
+# Local AWS credentials / env files
+meally-api/.env
+meally-api/.env.local
+meally-api/aws-credentials*
+
+# ────────────────────────────────────────────────────────────────────────────
+# Generic
+# ────────────────────────────────────────────────────────────────────────────
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*

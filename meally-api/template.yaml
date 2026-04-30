@@ -1,0 +1,567 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Meally API - Meal planning backend
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        USERS_TABLE: !Ref UsersTable
+        MEAL_PLANS_TABLE: !Ref MealPlansTable
+        RECIPES_TABLE: !Ref RecipesTable
+        SHOPPING_LIST_TABLE: !Ref ShoppingListTable
+        INVENTORY_TABLE: !Ref InventoryTable
+        MEAL_HISTORY_TABLE: !Ref MealHistoryTable
+        HOUSEHOLD_TABLE: !Ref HouseholdTable
+        USER_POOL_ID: !Ref UserPool
+        ANTHROPIC_API_KEY_PARAM: /meally/anthropic-api-key
+        INSTACART_API_KEY_PARAM: /meally/instacart-api-key
+        AVATARS_BUCKET: !Ref AvatarsBucket
+  Api:
+    Cors:
+      AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+      AllowHeaders: "'Content-Type,Authorization'"
+      AllowOrigin: "'*'"
+    Auth:
+      DefaultAuthorizer: CognitoAuthorizer
+      Authorizers:
+        CognitoAuthorizer:
+          UserPoolArn: !GetAtt UserPool.Arn
+
+Resources:
+
+  # ─── COGNITO ───────────────────────────────────────────────────────────────
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: meally-user-pool
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+        - Name: name
+          AttributeDataType: String
+          Mutable: true
+          Required: false
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: meally-app-client
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: days
+        IdToken: days
+        RefreshToken: days
+
+  # ─── S3 BUCKETS ────────────────────────────────────────────────────────────
+
+  AvatarsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "meally-avatars-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOrphanedAvatars
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 30
+
+  # ─── DYNAMODB TABLES ───────────────────────────────────────────────────────
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-users
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+
+  MealPlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-meal-plans
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: planId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: planId
+          KeyType: RANGE
+
+  RecipesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-recipes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: recipeId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: recipeId
+          KeyType: RANGE
+
+  ShoppingListTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-shopping-list
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: itemId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: itemId
+          KeyType: RANGE
+
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-inventory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: itemId
+          AttributeType: S
+        - AttributeName: location
+          AttributeType: S
+        - AttributeName: expiryDate
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: itemId
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: userId-location-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: location
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: userId-expiryDate-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: expiryDate
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  MealHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-meal-history
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: mealDate
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: mealDate
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  HouseholdTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: meally-household
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: memberId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: memberId
+          KeyType: RANGE
+
+  # ─── LAMBDA FUNCTIONS ──────────────────────────────────────────────────────
+
+  UsersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-users
+      CodeUri: ./
+      Handler: users.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - S3CrudPolicy:
+            BucketName: !Ref AvatarsBucket
+      Events:
+        GetUser:
+          Type: Api
+          Properties:
+            Path: /users/me
+            Method: GET
+        UpdateUser:
+          Type: Api
+          Properties:
+            Path: /users/me
+            Method: PUT
+        DeleteUser:
+          Type: Api
+          Properties:
+            Path: /users/me
+            Method: DELETE
+        UploadAvatar:
+          Type: Api
+          Properties:
+            Path: /users/me/avatar
+            Method: POST
+
+  MealPlansFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-meal-plans
+      CodeUri: ./
+      Handler: meal_plans.lambda_handler
+      Timeout: 60
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MealPlansTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShoppingListTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MealHistoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - SSMParameterReadPolicy:
+            ParameterName: meally/anthropic-api-key
+      Events:
+        GetMealPlan:
+          Type: Api
+          Properties:
+            Path: /meal-plans/current
+            Method: GET
+        GenerateMealPlan:
+          Type: Api
+          Properties:
+            Path: /meal-plans/generate
+            Method: POST
+        UpdateMealPlan:
+          Type: Api
+          Properties:
+            Path: /meal-plans/current
+            Method: PUT
+        RegenerateMeal:
+          Type: Api
+          Properties:
+            Path: /meal-plans/current/days/{day}
+            Method: PUT
+        SuggestMeals:
+          Type: Api
+          Properties:
+            Path: /meal-plans/suggestions
+            Method: POST
+
+  RecipesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-recipes
+      CodeUri: ./
+      Handler: recipes.lambda_handler
+      Timeout: 30
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RecipesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref InventoryTable
+        - SSMParameterReadPolicy:
+            ParameterName: meally/anthropic-api-key
+        - SSMParameterReadPolicy:
+            ParameterName: meally/instacart-api-key
+      Events:
+        ListRecipes:
+          Type: Api
+          Properties:
+            Path: /recipes
+            Method: GET
+        CreateRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes
+            Method: POST
+        GetRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes/{recipeId}
+            Method: GET
+        UpdateRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes/{recipeId}
+            Method: PUT
+        DeleteRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes/{recipeId}
+            Method: DELETE
+        GenerateRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes/generate
+            Method: POST
+        ListFavorites:
+          Type: Api
+          Properties:
+            Path: /recipes/favorites
+            Method: GET
+        CalculateNutrition:
+          Type: Api
+          Properties:
+            Path: /recipes/{recipeId}/nutrition
+            Method: POST
+        InstacartLinkRecipe:
+          Type: Api
+          Properties:
+            Path: /recipes/{recipeId}/instacart
+            Method: POST
+
+  ShoppingListFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-shopping-list
+      CodeUri: ./
+      Handler: shopping_list.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShoppingListTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - SSMParameterReadPolicy:
+            ParameterName: meally/instacart-api-key
+      Events:
+        GetShoppingList:
+          Type: Api
+          Properties:
+            Path: /shopping-list
+            Method: GET
+        AddItem:
+          Type: Api
+          Properties:
+            Path: /shopping-list
+            Method: POST
+        UpdateItem:
+          Type: Api
+          Properties:
+            Path: /shopping-list/{itemId}
+            Method: PUT
+        DeleteItem:
+          Type: Api
+          Properties:
+            Path: /shopping-list/{itemId}
+            Method: DELETE
+        InstacartLinkShopping:
+          Type: Api
+          Properties:
+            Path: /shopping-list/instacart
+            Method: POST
+        ClearList:
+          Type: Api
+          Properties:
+            Path: /shopping-list
+            Method: DELETE
+
+  InventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-inventory
+      CodeUri: ./
+      Handler: inventory.lambda_handler
+      Timeout: 60
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+        - SSMParameterReadPolicy:
+            ParameterName: meally/anthropic-api-key
+      Events:
+        GetInventory:
+          Type: Api
+          Properties:
+            Path: /inventory
+            Method: GET
+        GetByLocation:
+          Type: Api
+          Properties:
+            Path: /inventory/location/{location}
+            Method: GET
+        GetExpiring:
+          Type: Api
+          Properties:
+            Path: /inventory/expiring
+            Method: GET
+        AddItem:
+          Type: Api
+          Properties:
+            Path: /inventory
+            Method: POST
+        AddBulk:
+          Type: Api
+          Properties:
+            Path: /inventory/bulk
+            Method: POST
+        UpdateItem:
+          Type: Api
+          Properties:
+            Path: /inventory/{itemId}
+            Method: PUT
+        DeleteItem:
+          Type: Api
+          Properties:
+            Path: /inventory/{itemId}
+            Method: DELETE
+        ScanBarcode:
+          Type: Api
+          Properties:
+            Path: /inventory/barcode/{barcode}
+            Method: GET
+        ScanReceipt:
+          Type: Api
+          Properties:
+            Path: /inventory/receipt
+            Method: POST
+        SnapPhoto:
+          Type: Api
+          Properties:
+            Path: /inventory/photo
+            Method: POST
+
+  MealHistoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-meal-history
+      CodeUri: ./
+      Handler: meal_history.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MealHistoryTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetHistory:
+          Type: Api
+          Properties:
+            Path: /meal-history
+            Method: GET
+        AddEntry:
+          Type: Api
+          Properties:
+            Path: /meal-history
+            Method: POST
+        DeleteEntry:
+          Type: Api
+          Properties:
+            Path: /meal-history/{mealDate}
+            Method: DELETE
+        ClearHistory:
+          Type: Api
+          Properties:
+            Path: /meal-history
+            Method: DELETE
+
+  HouseholdFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: meally-household
+      CodeUri: ./
+      Handler: household.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref HouseholdTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        ListMembers:
+          Type: Api
+          Properties:
+            Path: /household
+            Method: GET
+        AddMember:
+          Type: Api
+          Properties:
+            Path: /household
+            Method: POST
+        UpdateMember:
+          Type: Api
+          Properties:
+            Path: /household/{memberId}
+            Method: PUT
+        DeleteMember:
+          Type: Api
+          Properties:
+            Path: /household/{memberId}
+            Method: DELETE
+
+# ─── OUTPUTS ───────────────────────────────────────────────────────────────
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Cognito User Pool Client ID
+    Value: !Ref UserPoolClient
